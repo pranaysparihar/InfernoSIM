@@ -1,5 +1,7 @@
 # InfernoSIM
 
+[Engineering notes by Pranay Singh Parihar](https://pranaysparihar.netlify.app/blog/?utm_source=github-infernosim) — cloud infrastructure, local AI and reliability testing.
+
 ## Hands-on engineering help
 
 InfernoSIM is free, open-source software. If your team wants help integrating
