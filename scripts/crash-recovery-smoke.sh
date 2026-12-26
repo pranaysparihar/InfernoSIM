@@ -6,6 +6,11 @@ if [[ $# != 1 || -z $1 ]]; then
   echo "Usage: bash scripts/crash-recovery-smoke.sh NEW_OUTPUT_DIR" >&2
   exit 2
 fi
+SELECTED=${INFERNOSIM_RECOVERY_CASE:-}
+if [[ -n "$SELECTED" && ! "$SELECTED" =~ ^(safe|unsafe)-(none|before-db-commit|after-db-commit|lost-db-response|lost-http-response|after-offset-commit)$ ]]; then
+  echo "Unknown recovery case" >&2
+  exit 2
+fi
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -- "$1"
 OUT=$(cd "$1" && pwd)
@@ -66,10 +71,13 @@ docker exec "$LAB-rp" /bin/sh -ec 'echo "$1" > /tmp/advertise' sh "$BROKER"
 wait_ready "$LAB-pg" pg_isready -h 127.0.0.1 -U postgres
 wait_ready "$LAB-rp" rpk cluster info -X brokers=127.0.0.1:9092
 DSN="postgres://postgres:$PASSWORD@$DATABASE/postgres?sslmode=disable"
-INFERNOSIM_TEST_POSTGRES_DSN=$DSN go test -count=1 ./pkg/crashrecovery -run Postgres
+if [[ -z "$SELECTED" ]]; then
+  INFERNOSIM_TEST_POSTGRES_DSN=$DSN go test -count=1 ./pkg/crashrecovery -run Postgres
+fi
 
 for mode in safe unsafe; do
-  for crash in none before-db-commit after-db-commit lost-db-response lost-http-response; do
+  for crash in none before-db-commit after-db-commit lost-db-response lost-http-response after-offset-commit; do
+    if [[ -n "$SELECTED" && "$SELECTED" != "$mode-$crash" ]]; then continue; fi
     report="$OUT/$mode-$crash"
     code=0
     INFERNOSIM_POSTGRES_DSN=$DSN "$WORK/infernosim" infra recovery \
@@ -83,7 +91,9 @@ import xml.etree.ElementTree as ET
 
 path, mode, crash, code = sys.argv[1:]
 duplicate = mode == "unsafe" and crash in ("after-db-commit", "lost-db-response", "lost-http-response")
-if int(code) != int(duplicate):
+offset_first = crash == "after-offset-commit"
+missing = offset_first and mode == "unsafe"
+if int(code) != int(duplicate or missing):
     raise SystemExit(f"{mode} {crash} returned unexpected status {code}")
 for artifact in Path(path).iterdir():
     if artifact.is_file() and os.environ["LAB_PASSWORD"].encode() in artifact.read_bytes():
@@ -91,9 +101,10 @@ for artifact in Path(path).iterdir():
 report = json.loads((Path(path) / "recovery.json").read_text())
 expected = {
     "version": 1, "seed_offset": 0,
-    "mode": mode, "crash": crash, "status": "failed" if duplicate else "passed",
-    "redelivered": crash != "none", "effects": 2 if duplicate else 1,
-    "committed_offset": 1, "failure": "duplicate_refund" if duplicate else "",
+    "mode": mode, "crash": crash, "status": "failed" if duplicate or missing else "passed",
+    "redelivered": crash != "none" and not offset_first, "effects": 0 if missing else 2 if duplicate else 1,
+    "committed_offset": 2 if offset_first else 1,
+    "failure": "missing_refund" if missing else "duplicate_refund" if duplicate else "",
 }
 if crash == "lost-http-response":
     expected.update(http_requests=2, lost_responses=1)
@@ -104,16 +115,18 @@ for field, value in expected.items():
 attempts = []
 if crash != "none":
     attempts.append({"attempt": 1, "delivery_offset": 0, "boundary": crash, "killed": True,
-                     "durable_effects": 0 if crash == "before-db-commit" else 1,
-                     "committed_offset": -1})
-attempts.append({"attempt": len(attempts) + 1, "delivery_offset": 0, "boundary": "acknowledged",
-                 "killed": False, "durable_effects": expected["effects"], "committed_offset": 1})
+                     "durable_effects": 0 if missing or crash == "before-db-commit" else 1,
+                     "committed_offset": 1 if offset_first else -1})
+attempts.append({"attempt": len(attempts) + 1, "delivery_offset": 1 if offset_first else 0,
+                 "boundary": "sentinel-acknowledged" if offset_first else "acknowledged",
+                 "killed": False, "durable_effects": expected["effects"],
+                 "committed_offset": expected["committed_offset"]})
 if report.get("attempts") != attempts:
     raise SystemExit(f"{mode} {crash} unexpected delivery history")
 suite = ET.parse(Path(path) / "infernosim-report.junit.xml")
-if not suite.findall(".//testcase") or bool(suite.findall(".//failure")) != duplicate:
+if not suite.findall(".//testcase") or bool(suite.findall(".//failure")) != (duplicate or missing):
     raise SystemExit(f"{mode} {crash} inconsistent JUnit verdict")
 PY
   done
 done
-echo "Crash recovery passed all ten controls. Reports retained in $OUT"
+echo "Verified ${SELECTED:-all twelve recovery controls}. Reports retained in $OUT"
