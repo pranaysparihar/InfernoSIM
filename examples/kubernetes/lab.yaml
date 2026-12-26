@@ -1,0 +1,77 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: simulator
+spec:
+  replicas: 1
+  minReadySeconds: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels: {app: simulator}
+  template:
+    metadata:
+      labels: {app: simulator}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 8
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: simulator
+          image: IMAGE_FROM_KIND
+          imagePullPolicy: Never
+          args: [serve, /incident, --listen, "0.0.0.0:19000", --admin-listen, "0.0.0.0:19001"]
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          ports:
+            - {name: admin, containerPort: 19001}
+          readinessProbe:
+            httpGet: {path: /healthz, port: admin}
+            periodSeconds: 1
+          livenessProbe:
+            httpGet: {path: /healthz, port: admin}
+            periodSeconds: 5
+          volumeMounts:
+            - {name: fixture, mountPath: /incident, readOnly: true}
+      volumes:
+        - name: fixture
+          configMap: {name: fixture}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: simulator
+spec:
+  selector: {app: simulator}
+  ports:
+    - {name: admin, port: 19001, targetPort: admin}
+---
+# Probe the Service from another pod so a broken Service cannot pass just
+# because the kubelet can still hit the target pod directly.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: probe
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: probe
+      image: IMAGE_FROM_KIND
+      imagePullPolicy: Never
+      command: ["/bin/sleep", "900"]
+      securityContext:
+        readOnlyRootFilesystem: true
+        allowPrivilegeEscalation: false
+        capabilities: {drop: [ALL]}
