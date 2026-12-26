@@ -79,7 +79,19 @@ func TestObservationRejectsTampering(t *testing.T) {
 	if got, err := Observation(mixed, pair.ID); err != nil || got != pair.Summary() {
 		t.Fatalf("failed sibling hid measured outcome: %q, %v", got, err)
 	}
+	overlap := pair
+	overlap.Safe.PeakConcurrent = 2
+	overlap.Unsafe.PeakConcurrent = 2
+	data, err := json.Marshal(Report{Version: 1, Status: "passed", Cases: []Case{overlap}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Observation(data, overlap.ID); err != nil || got != overlap.Summary() {
+		t.Fatalf("rejected retry overlapping receipt cleanup: %v", err)
+	}
 	for _, mutate := range []func(*Report){
+		func(r *Report) { r.Cases[0].Safe.PeakConcurrent = 0 },
+		func(r *Report) { r.Cases[0].Unsafe.PeakConcurrent = 3 },
 		func(r *Report) { r.Version++ },
 		func(r *Report) { r.Cases = append(r.Cases, pair) },
 		func(r *Report) { r.Cases[0].Status = "failed" },

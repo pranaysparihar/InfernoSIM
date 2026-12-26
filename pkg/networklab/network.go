@@ -187,6 +187,12 @@ func (e Evidence) consistent(id string) bool {
 	if id == "retry-storm" {
 		return e.PeakConcurrent == callers && (e.Requests == callers+retryBudget || e.Requests == callers*(1+retryBudget))
 	}
+	if id == "response-loss" {
+		// Closing the hijacked connection wakes the client before the first
+		// handler necessarily runs its deferred active-count decrement. The
+		// retry may therefore overlap handler cleanup, even for a serial client.
+		return e.Requests == 2 && e.PeakConcurrent >= 1 && e.PeakConcurrent <= e.Requests
+	}
 	if id == "bounded-retries" && e.Requests != 3 && e.Requests != 9 {
 		return false
 	}
