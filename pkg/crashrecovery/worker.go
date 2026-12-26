@@ -58,6 +58,8 @@ func WorkerMain(input io.Reader, output io.Writer, dsn string) error {
 		return errors.New("parent did not inject the crash")
 	}
 	want, _ := json.Marshal(cfg.Refund)
+	ledger := Ledger{DSN: dsn, Schema: cfg.Refund.ID}
+	deferWrite := cfg.Crash == EarlyAck && !cfg.Safe
 	err := cfg.Broker.Consume(ctx, func(o int64, payload []byte) error {
 		offset = o
 		if offset != 0 || !bytes.Equal(want, payload) {
@@ -79,7 +81,10 @@ func WorkerMain(input io.Reader, output io.Writer, dsn string) error {
 			}
 			return nil
 		}
-		ledger := Ledger{DSN: dsn, Schema: cfg.Refund.ID}
+		if deferWrite {
+			// The broken worker acknowledges delivery before doing the work.
+			return nil
+		}
 		if cfg.Crash == LostDBResponse {
 			if err := ledger.ApplyLostReceipt(ctx, cfg.Refund.ID, cfg.Refund.Cents, cfg.Safe); err != nil {
 				return err
@@ -94,6 +99,16 @@ func WorkerMain(input io.Reader, output io.Writer, dsn string) error {
 	})
 	if err != nil {
 		return err
+	}
+	// Consume returns only after the broker confirms the offset commit.
+	// Both controls stop here. Only the safe worker has written the refund.
+	if err := barrier(EarlyAck); err != nil {
+		return err
+	}
+	if deferWrite {
+		if err := ledger.Apply(ctx, cfg.Refund.ID, cfg.Refund.Cents, cfg.Safe, nil); err != nil {
+			return err
+		}
 	}
 	return emit("acknowledged")
 }

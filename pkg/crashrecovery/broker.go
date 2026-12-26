@@ -2,6 +2,7 @@ package crashrecovery
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net"
@@ -17,6 +18,33 @@ import (
 // Broker identifies one isolated, single-partition recovery experiment.
 type Broker struct {
 	Address, Topic, Group string
+}
+
+// ProbeNext appends a unique marker to the seeded partition. A new consumer
+// in the original group must receive the marker first. Silence, a redelivery,
+// or another intervening record cannot prove that the group moved on.
+func (b Broker) ProbeNext(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	client, err := b.client(ctx, kgo.RecordPartitioner(kgo.ManualPartitioner()))
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	marker := "probe-" + rand.Text()
+	record := &kgo.Record{Topic: b.Topic, Partition: 0, Value: []byte(marker)}
+	if err := client.ProduceSync(ctx, record).FirstErr(); err != nil {
+		return fmt.Errorf("publish Kafka probe: %w", err)
+	}
+	if record.Offset != 1 {
+		return errors.New("Kafka probe did not immediately follow the refund")
+	}
+	return b.Consume(ctx, func(offset int64, payload []byte) error {
+		if offset != record.Offset || string(payload) != marker {
+			return errors.New("next Kafka delivery was not the probe")
+		}
+		return nil
+	})
 }
 
 func brokerEndpoint(address string) (string, error) {
