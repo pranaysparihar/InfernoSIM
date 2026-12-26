@@ -42,10 +42,12 @@ type Plan struct {
 }
 
 type Case struct {
-	ID       string   `json:"id"`
-	Status   string   `json:"status"`
-	Evidence []string `json:"evidence"`
-	Reason   string   `json:"reason,omitempty"`
+	ID          string   `json:"id"`
+	Status      string   `json:"status"`
+	Evidence    []string `json:"evidence"`
+	Reason      string   `json:"reason,omitempty"`
+	Observation string   `json:"observation,omitempty"`
+	Digests     []string `json:"evidence_sha256,omitempty"`
 }
 
 type Report struct {
@@ -174,7 +176,7 @@ func runLab(ctx context.Context, lab, root, dir string) error {
 }
 
 func readJSON(dir, relative string, v any) error {
-	data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(relative)))
+	data, err := readEvidence(dir, relative)
 	if err != nil {
 		return err
 	}
@@ -189,9 +191,13 @@ func checkLab(r *Report, lab, dir string, runErr error) {
 			Status string `json:"status"`
 		} `json:"cases"`
 	}
+	var data []byte
 	verdicts := map[string]string{}
 	if runErr == nil && lab != "recovery" {
-		runErr = readJSON(dir, lab+"/"+lab+".json", &proof)
+		data, runErr = readEvidence(dir, lab+"/"+lab+".json")
+		if runErr == nil {
+			runErr = json.Unmarshal(data, &proof)
+		}
 		for _, c := range proof.Cases {
 			if _, ok := verdicts[c.ID]; ok {
 				runErr = errors.New("duplicate case")
@@ -230,24 +236,43 @@ func checkLab(r *Report, lab, dir string, runErr error) {
 		case runErr != nil:
 			c.Reason = "lab setup, execution or evidence check failed"
 		case lab == "recovery":
-			c.Status, c.Reason = checkRecovery(dir, name, c.Evidence)
+			c.Status, c.Reason = checkRecovery(dir, name, c)
+			if c.Status == "passed" {
+				c.Observation = recoveryObservation(name)
+			}
 		case verdicts[name] == "failed":
 			c.Status, c.Reason = "failed", "control did not satisfy its assertion"
 		case verdicts[name] == "passed":
-			c.Status = "passed"
+			var err error
+			switch lab {
+			case "network":
+				c.Observation, err = networklab.Observation(data, name)
+			case "redis":
+				c.Observation, err = redisObservation(data, name)
+			case "kubernetes":
+				c.Observation, err = kubernetesObservation(data, name)
+			}
+			if err != nil || c.Observation == "" {
+				c.Reason = "control observations do not support the reported outcome"
+			} else {
+				c.Status = "passed"
+				c.Digests = []string{fmt.Sprintf("%x", sha256.Sum256(data))}
+			}
 		default:
 			c.Reason = "missing or inconsistent lab evidence"
 		}
 	}
 }
 
-func checkRecovery(dir, name string, paths []string) (string, string) {
+func checkRecovery(dir, name string, c *Case) (string, string) {
 	var firstID string
 	for n, mode := range []string{"safe", "unsafe"} {
 		var r crashrecovery.Report
-		if readJSON(dir, paths[n], &r) != nil || r.Version != 1 || r.Mode != mode || r.Crash != name || r.RunID == "" || r.RunID == firstID || r.Committed != 1 || r.Redelivered != (name != crashrecovery.NoCrash) || !r.Verified() {
+		data, err := readEvidence(dir, c.Evidence[n])
+		if err != nil || json.Unmarshal(data, &r) != nil || r.Version != 1 || r.Mode != mode || r.Crash != name || r.RunID == "" || r.RunID == firstID || r.Committed != 1 || r.Redelivered != (name != crashrecovery.NoCrash) || !r.Verified() {
 			return "invalid", "missing or inconsistent recovery proof"
 		}
+		c.Digests = append(c.Digests, fmt.Sprintf("%x", sha256.Sum256(data)))
 		firstID = r.RunID
 		duplicate := mode == "unsafe" && name != crashrecovery.NoCrash && name != crashrecovery.BeforeCommit
 		if duplicate {
@@ -265,7 +290,12 @@ func (r Report) writeFormats(dir string) error {
 	summary := fmt.Sprintf("%s across %d scenario groups in %d labs (%d labs deferred)", r.Status, len(r.Cases), len(r.Plan.Selected), len(r.Plan.Deferred))
 	out := reporting.Result{Category: "infra-exploration", Outcome: r.Status, Summary: summary}
 	for _, c := range r.Cases {
-		out.Cases = append(out.Cases, reporting.Case{ID: c.ID, Name: "controls", Passed: c.Status == "passed", Message: c.Reason})
+		detail := c.Observation
+		if c.Status != "passed" {
+			detail = c.Reason
+		}
+		lab, name, _ := strings.Cut(c.ID, "/")
+		out.Cases = append(out.Cases, reporting.Case{ID: lab, Name: name, Category: lab, Passed: c.Status == "passed", Message: detail})
 		if c.Status != "passed" {
 			out.Findings = append(out.Findings, reporting.Finding{RuleID: "INFRA_CONTROL", Level: "error", Title: c.ID, Message: c.Reason})
 		}

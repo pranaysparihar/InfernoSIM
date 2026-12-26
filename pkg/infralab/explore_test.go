@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	"infernosim/pkg/networklab"
 )
 
 func TestPlanStableAndBudgeted(t *testing.T) {
@@ -42,6 +44,15 @@ func TestLabScopeAndReports(t *testing.T) {
 			t.Errorf("missing %s", name)
 		}
 	}
+	if _, err := Verify(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "network/network.json"), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Verify(dir); err == nil {
+		t.Fatal("accepted modified evidence")
+	}
 	if _, err := Run(t.Context(), p, "", dir); err == nil {
 		t.Fatal("overwrote campaign")
 	}
@@ -64,20 +75,15 @@ func TestFailedControlDoesNotInvalidateSiblings(t *testing.T) {
 	p, _ := NewPlan("network", 43, 1)
 	dir := t.TempDir()
 	r := Report{Plan: p, Cases: p.Cases()}
-	var proof []map[string]string
-	for i, id := range catalog["network"] {
-		status := "passed"
-		if i == 0 {
-			status = "failed"
-		}
-		proof = append(proof, map[string]string{"id": id, "status": status})
-	}
-	if err := writeJSON(filepath.Join(dir, "network"), "network.json", map[string]any{"status": "failed", "cases": proof}); err != nil {
+	proof := networklab.Run(t.Context())
+	proof.Status = "failed"
+	proof.Cases[0].Status = "failed"
+	if err := writeJSON(filepath.Join(dir, "network"), "network.json", proof); err != nil {
 		t.Fatal(err)
 	}
 	checkLab(&r, "network", dir, nil)
 	for i, c := range r.Cases {
-		if c.Status != proof[i]["status"] {
+		if c.Status != proof.Cases[i].Status {
 			t.Fatalf("wrong sibling result: %+v", c)
 		}
 	}

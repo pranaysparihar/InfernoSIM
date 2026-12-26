@@ -13,6 +13,7 @@ WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 go build -trimpath -o "$WORK/infernosim" ./cmd/agent
 "$WORK/infernosim" infra explore --lab-root "$ROOT" --report-dir "$OUT"
+"$WORK/infernosim" infra verify --report-dir "$OUT"
 python3 - "$OUT" <<'PY'
 import json
 from pathlib import Path

@@ -19,6 +19,7 @@ func runInfra(args []string) int {
 		fmt.Fprintln(os.Stderr, `Usage: infernosim infra <command> [flags]
 
   explore   Run paired recovery, network, Redis and Kubernetes controls
+  verify    Check a saved exploration against its underlying JSON evidence
   recovery  Kill and restart a Kafka worker against disposable local PostgreSQL
   network   Run isolated HTTP network controls without Docker
 
@@ -39,6 +40,8 @@ Single recovery runs require INFERNOSIM_POSTGRES_DSN and a loopback --broker.`)
 			return 2
 		}
 		return 0
+	case "verify":
+		return runInfraVerify(args[1:])
 	case "explore":
 		return runInfraExplore(args[1:])
 	case "network":
@@ -131,4 +134,26 @@ func runInfraExplore(args []string) int {
 	default:
 		return 2
 	}
+}
+
+func runInfraVerify(args []string) int {
+	fs := flag.NewFlagSet("infra verify", flag.ContinueOnError)
+	dir := fs.String("report-dir", "", "existing directory containing a completed passing exploration")
+	if err := fs.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return 0
+		}
+		return 2
+	}
+	if *dir == "" || fs.NArg() != 0 {
+		fs.Usage()
+		return 2
+	}
+	r, err := infralab.Verify(*dir)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	fmt.Printf("Verified %d scenario groups across %d labs (%d deferred)\n", len(r.Cases), len(r.Plan.Selected), len(r.Plan.Deferred))
+	return 0
 }

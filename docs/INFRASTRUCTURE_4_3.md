@@ -33,6 +33,9 @@ bash scripts/infra-ci.sh /tmp/infra-43-full
 go build -trimpath -o /tmp/infra-43 ./cmd/agent
 /tmp/infra-43 infra explore --plan
 
+# Recheck a completed exploration without starting services.
+/tmp/infra-43 infra verify --report-dir /tmp/infra-43-full
+
 # Run only the paired network cases. No Docker or source checkout needed.
 /tmp/infra-43 infra network --report-dir /tmp/infra-43-http
 
@@ -51,6 +54,14 @@ not control kernel timing, broker scheduling, or Kubernetes readiness.
 `plan.json` lists selected and deferred labs. `exploration.json` associates
 each stable scenario ID with its evidence. The root JUnit, HTML and SARIF
 reports describe the control results. A subset pass covers only selected labs.
+
+`infra verify` checks a passing report offline. It recomputes the case list
+and order, rechecks the per-case JSON observations and compares each file's
+SHA-256 digest against the saved summary. It exits 2 on missing, inconsistent
+or modified evidence. Keep the original summary from a trusted run. Digests
+detect drift relative to that summary, and cannot establish the authenticity
+of a replaced bundle. Verification uses recorded observations. Only a fresh
+run inspects live database, broker and cluster state.
 
 ## What the worker does
 

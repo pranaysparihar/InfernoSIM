@@ -227,6 +227,7 @@ jobs:
             ${{ runner.temp }}/infra-results/**/*.json
             ${{ runner.temp }}/infra-results/**/*.xml
             ${{ runner.temp }}/infra-results/**/*.html
+            ${{ runner.temp }}/infra-results/**/*.sarif
           retention-days: 7
           if-no-files-found: warn
 

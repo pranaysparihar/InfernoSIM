@@ -10,7 +10,8 @@ Release target: branch preview only. No stable release or main merge.
 - Deploy the simulator to an isolated kind cluster and verify pod replacement,
   rolling updates and Service disruption.
 - Plan and run all four labs with `infernosim infra explore`. The combined
-  check expects 18 scenario groups and rejects incomplete evidence.
+  check expects 18 scenario groups and rejects incomplete evidence. Recheck
+  saved observations and file digests offline with `infernosim infra verify`.
 
 See the [branch guide](docs/INFRASTRUCTURE_4_3.md) for setup, expected
 unsafe controls and limitations. These are bounded reference workflows.
