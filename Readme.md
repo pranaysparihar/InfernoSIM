@@ -43,6 +43,21 @@ minimization. The runnable [v4.1 discovery guide](docs/DISCOVERY_4_1.md) shows a
 outbox bug that passes the simulated payment ledger but fails an independent
 state check. Run `bash scripts/discovery-smoke.sh` to reproduce the full flow.
 
+## Infrastructure recovery preview
+
+The [v4.3 branch guide](docs/INFRASTRUCTURE_4_3.md) covers PostgreSQL and
+Kafka worker crashes, lost database and HTTP receipts, Redis coordination,
+HTTP retry controls and Kubernetes recovery. Run the complete suite from a
+trusted checkout with Go, Docker, Bash, Python 3, kind and kubectl.
+
+```bash
+bash scripts/infra-ci.sh /tmp/infra-43-full
+```
+
+For a quick network-only check, run
+`go run ./cmd/agent infra network --report-dir /tmp/infra-43-http`.
+Use a new report path each time.
+
 ## Feature guide
 
 v4.2.1 adds opt-in [local model recovery](docs/LIVE_RECOVERY.md),

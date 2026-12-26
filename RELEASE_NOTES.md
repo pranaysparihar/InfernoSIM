@@ -1,3 +1,22 @@
+# InfernoSIM v4.3.0 branch preview
+
+Release target: branch preview only. No stable release or main merge.
+
+- Run paired refund workers on PostgreSQL and Kafka-compatible Redpanda.
+  Verify rollback, commit, lost COMMIT receipt and lost HTTP response
+  independently at the destination and consumer-group coordinator.
+- Check Redis lease expiry, stale cache fills, eviction and disconnects.
+- Exercise six HTTP resilience controls, including synchronized retry bursts.
+- Deploy the simulator to an isolated kind cluster and verify pod replacement,
+  rolling updates and Service disruption.
+- Plan and run all four labs with `infernosim infra explore`. The combined
+  check expects 18 scenario groups and rejects incomplete evidence.
+
+See the [branch guide](docs/INFRASTRUCTURE_4_3.md) for setup, expected
+unsafe controls and limitations. These are bounded reference workflows.
+
+---
+
 # InfernoSIM v4.2.1
 
 Release target: v4.2.1. See [GitHub Releases](https://github.com/pranaysparihar/InfernoSIM/releases/tag/v4.2.1) for publication status.
