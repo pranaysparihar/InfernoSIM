@@ -98,6 +98,7 @@ func main() {
 		os.Exit(runTestgen(os.Args[2:]))
 	case "heal":
 		os.Exit(runHeal(os.Args[2:]))
+	case "infra":
 	case "kafka":
 		os.Exit(runKafka(os.Args[2:]))
 	case "workflow":
@@ -144,6 +145,7 @@ Commands:
   serve    Run an incident dependency simulator for local tests and containers
   testgen  Generate a readable local/CI test harness from an incident
   heal     Propose explainable, collision-checked semantic matcher rules
+  infra    Exercise infrastructure recovery against isolated local services
   kafka    Capture, replay, and contract-test Kafka-compatible messages
   workflow Verify ordered HTTP, gRPC, and Kafka causal workflows
   lint     Validate a replay configuration and report design problems
