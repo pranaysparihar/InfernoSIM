@@ -68,13 +68,18 @@ func ledgerError(ctx context.Context, message string) error {
 	return errors.New(message)
 }
 
-func (l Ledger) transaction(ctx context.Context, mode pgx.TxAccessMode, run func(context.Context, pgx.Tx, string) error) error {
+func (l Ledger) transaction(ctx context.Context, mode pgx.TxAccessMode, loss *commitReceiptLoss, run func(context.Context, pgx.Tx, string) error) error {
 	if !ledgerSchema.MatchString(l.Schema) || strings.HasPrefix(l.Schema, "pg_") || l.Schema == "public" || l.Schema == "information_schema" {
 		return errors.New("invalid PostgreSQL experiment schema")
 	}
 	cfg, err := ledgerConfig(l.DSN)
 	if err != nil {
 		return err
+	}
+	if loss != nil {
+		if err := loss.install(cfg); err != nil {
+			return err
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -91,6 +96,14 @@ func (l Ledger) transaction(ctx context.Context, mode pgx.TxAccessMode, run func
 	if err := run(ctx, tx, pgx.Identifier{l.Schema}.Sanitize()); err != nil {
 		return err
 	}
+	if loss != nil {
+		loss.armed.Store(true)
+		err := tx.Commit(ctx)
+		if ctx.Err() != nil || !errors.Is(err, errReceiptWithheld) {
+			return ledgerError(ctx, "PostgreSQL COMMIT response loss not confirmed")
+		}
+		return nil
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return ledgerError(ctx, "PostgreSQL commit unconfirmed")
 	}
@@ -99,7 +112,7 @@ func (l Ledger) transaction(ctx context.Context, mode pgx.TxAccessMode, run func
 
 // Init creates a fresh schema. An existing schema is never reused or cleared.
 func (l Ledger) Init(ctx context.Context) error {
-	return l.transaction(ctx, pgx.ReadWrite, func(ctx context.Context, tx pgx.Tx, schema string) error {
+	return l.transaction(ctx, pgx.ReadWrite, nil, func(ctx context.Context, tx pgx.Tx, schema string) error {
 		for _, stmt := range []string{
 			"CREATE SCHEMA " + schema,
 			"CREATE TABLE " + schema + ".processed_refunds (id text PRIMARY KEY, cents bigint NOT NULL)",
@@ -117,10 +130,14 @@ func (l Ledger) Init(ctx context.Context) error {
 // the effect in the same transaction. The unsafe control skips the claim.
 // beforeCommit is a synchronous crash barrier and must bound its own wait.
 func (l Ledger) Apply(ctx context.Context, id string, cents int64, safe bool, beforeCommit func() error) error {
+	return l.apply(ctx, id, cents, safe, beforeCommit, nil)
+}
+
+func (l Ledger) apply(ctx context.Context, id string, cents int64, safe bool, beforeCommit func() error, loss *commitReceiptLoss) error {
 	if id == "" || cents <= 0 {
 		return errors.New("refund requires an ID and positive cents")
 	}
-	return l.transaction(ctx, pgx.ReadWrite, func(ctx context.Context, tx pgx.Tx, schema string) error {
+	return l.transaction(ctx, pgx.ReadWrite, loss, func(ctx context.Context, tx pgx.Tx, schema string) error {
 		write := true
 		if safe {
 			tag, err := tx.Exec(ctx, "INSERT INTO "+schema+".processed_refunds (id,cents) VALUES ($1,$2) ON CONFLICT (id) DO NOTHING", id, cents)
@@ -157,7 +174,7 @@ func (l Ledger) Observe(ctx context.Context, id string, cents int64) (int, error
 		return 0, errors.New("refund requires an ID and positive cents")
 	}
 	var count int
-	err := l.transaction(ctx, pgx.ReadOnly, func(ctx context.Context, tx pgx.Tx, schema string) error {
+	err := l.transaction(ctx, pgx.ReadOnly, nil, func(ctx context.Context, tx pgx.Tx, schema string) error {
 		var unexpected int
 		query := "SELECT count(*), count(*) FILTER (WHERE id IS DISTINCT FROM $1 OR cents IS DISTINCT FROM $2) FROM " + schema + ".refund_effects"
 		if err := tx.QueryRow(ctx, query, id, cents).Scan(&count, &unexpected); err != nil {

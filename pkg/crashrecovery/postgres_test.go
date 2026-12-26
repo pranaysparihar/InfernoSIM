@@ -60,7 +60,8 @@ func TestLedgerValidation(t *testing.T) {
 	}
 }
 
-func TestPostgresLedger(t *testing.T) {
+func testPostgresLedger(t *testing.T) Ledger {
+	t.Helper()
 	dsn := os.Getenv("INFERNOSIM_TEST_POSTGRES_DSN")
 	if dsn == "" {
 		t.Skip("requires a disposable local INFERNOSIM_TEST_POSTGRES_DSN")
@@ -86,6 +87,12 @@ func TestPostgresLedger(t *testing.T) {
 			t.Error("cleanup failed")
 		}
 	})
+	return l
+}
+
+func TestPostgresLedger(t *testing.T) {
+	l := testPostgresLedger(t)
+	ctx := t.Context()
 	const id = "refund-42"
 	const cents = 1234
 	check := func(want int) {
