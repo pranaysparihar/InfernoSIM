@@ -18,3 +18,9 @@ outputs/
 tmp/
 __pycache__/
 *.pyc
+
+# Exclude private local workspace data from image builds
+founder/
+.infernosim/
+.incident/
+infernosim-localtest

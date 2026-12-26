@@ -1,6 +1,6 @@
 # Current source build toolchain
 
-Source builds now require Go 1.26.10 or newer; fuzz CI uses Go 1.27.3.
+Source builds now require Go 1.26.12 or newer; fuzz CI uses Go 1.27.5.
 These patched toolchains address [GO-2026-6809](https://pkg.go.dev/vuln/GO-2026-6809).
 This source update does not rebuild or replace previously published binaries.
 
