@@ -22,7 +22,14 @@ func TestLoopbackControls(t *testing.T) {
 		"latency": {1, 1}, "partial-outage": {2, 2}, "retry-storm": {10, 24},
 		"circuit-breaker": {4, 7}, "response-loss": {2, 2}, "bounded-retries": {3, 9},
 	}
+	proof, err := json.Marshal(report)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range report.Cases {
+		if summary, err := Observation(proof, c.ID); err != nil || summary != c.Summary() {
+			t.Fatalf("rechecked %s: %q, %v", c.ID, summary, err)
+		}
 		if c.Status != "passed" || c.Safe.Status != "passed" || c.Unsafe.Status != "failed" {
 			t.Fatalf("controls did not discriminate: %+v", c)
 		}
@@ -57,6 +64,44 @@ func TestLoopbackControls(t *testing.T) {
 		t.Fatalf("missing scenarios: %v", expected)
 	}
 	checkReports(t, report, 0)
+}
+
+func TestObservationRejectsTampering(t *testing.T) {
+	pair := Case{ID: "response-loss", Assertion: "Commit exactly one refund despite losing the first receipt", Status: "passed",
+		Safe:   Evidence{Status: "passed", Requests: 2, PeakConcurrent: 1, LostResponses: 1, Effects: 1, Acknowledged: 1},
+		Unsafe: Evidence{Status: "failed", Requests: 2, PeakConcurrent: 1, LostResponses: 1, Effects: 2, Acknowledged: 1}}
+	mixed, err := json.Marshal(Report{Version: 1, Status: "failed", Cases: []Case{
+		pair, {ID: "latency", Status: "failed"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Observation(mixed, pair.ID); err != nil || got != pair.Summary() {
+		t.Fatalf("failed sibling hid measured outcome: %q, %v", got, err)
+	}
+	for _, mutate := range []func(*Report){
+		func(r *Report) { r.Version++ },
+		func(r *Report) { r.Cases = append(r.Cases, pair) },
+		func(r *Report) { r.Cases[0].Status = "failed" },
+		func(r *Report) { r.Cases[0].Assertion = "<script>" },
+		func(r *Report) { r.Cases[0].Safe.Reason = "<script>" },
+		func(r *Report) { r.Cases[0].Safe.Effects = 2 },
+		func(r *Report) { r.Cases[0].Unsafe.Effects = 1 },
+		func(r *Report) { r.Cases[0].Unsafe.Effects = 3 },
+		func(r *Report) { r.Cases[0].Unsafe.LostResponses = 0 },
+		func(r *Report) { r.Cases[0].Unsafe.Status = "passed" },
+		func(r *Report) { r.Cases[0].Unsafe.ElapsedMS = -1 },
+	} {
+		r := Report{Version: 1, Status: "passed", Cases: []Case{pair}}
+		mutate(&r)
+		data, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := Observation(data, pair.ID); err == nil || got != "" {
+			t.Fatalf("accepted modified evidence: %s", data)
+		}
+	}
 }
 
 func TestInterruptedRunIsInvalid(t *testing.T) {

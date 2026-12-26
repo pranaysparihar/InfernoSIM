@@ -128,6 +128,71 @@ func (c Case) Summary() string {
 		c.ID, c.Status, c.Safe.Status, describe(c.Safe), c.Unsafe.Status, describe(c.Unsafe))
 }
 
+// Observation rebuilds a passed pair from the recorded measurements. A
+// different pair may have failed, so the top-level verdict alone is insufficient.
+func Observation(data []byte, id string) (string, error) {
+	invalid := fmt.Errorf("missing or inconsistent network evidence")
+	var report Report
+	if json.Unmarshal(data, &report) != nil || report.Version != 1 {
+		return "", invalid
+	}
+	var pair Case
+	for _, c := range report.Cases {
+		if c.ID == id {
+			if pair.ID != "" {
+				return "", invalid
+			}
+			pair = c
+		}
+	}
+	if pair.Status != "passed" {
+		return "", invalid
+	}
+	for _, s := range scenarios {
+		if s.id != id || pair.Assertion != s.assertion {
+			continue
+		}
+		for _, e := range []*Evidence{&pair.Safe, &pair.Unsafe} {
+			original := *e
+			e.evaluate(s.id, nil)
+			if *e != original || !e.consistent(s.id) {
+				return "", invalid
+			}
+		}
+		if pair.verdict() != "passed" {
+			return "", invalid
+		}
+		return pair.Summary(), nil
+	}
+	return "", invalid
+}
+
+func (e Evidence) consistent(id string) bool {
+	if e.ElapsedMS < 0 || e.Requests <= 0 || e.Requests > callers*(1+retryBudget) {
+		return false
+	}
+	for _, n := range []int{e.Unavailable, e.Acknowledged, e.Timeouts, e.LostResponses, e.Effects} {
+		if n < 0 || n > e.Requests {
+			return false
+		}
+	}
+	if e.Requests != e.Unavailable+e.Acknowledged+e.Timeouts+e.LostResponses {
+		return false
+	}
+	if id != "response-loss" && (e.LostResponses != 0 || e.Effects != 0) ||
+		id != "latency" && e.Timeouts != 0 ||
+		id != "circuit-breaker" && e.ShortCircuited != 0 {
+		return false
+	}
+	if id == "retry-storm" {
+		return e.PeakConcurrent == callers && (e.Requests == callers+retryBudget || e.Requests == callers*(1+retryBudget))
+	}
+	if id == "bounded-retries" && e.Requests != 3 && e.Requests != 9 {
+		return false
+	}
+	return e.PeakConcurrent == 1 && (e.ShortCircuited == 0 || e.ShortCircuited == 3)
+}
+
 // Run confirms both the expected safe outcome and a witnessed violation in
 // the unsafe control for each scenario. No external endpoints are accepted.
 func Run(ctx context.Context) Report {
