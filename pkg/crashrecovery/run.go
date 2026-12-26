@@ -17,10 +17,11 @@ import (
 )
 
 const (
-	NoCrash      = "none"
-	BeforeCommit = "before-db-commit"
-	AfterCommit  = "after-db-commit"
-	LostResponse = "lost-http-response"
+	NoCrash        = "none"
+	BeforeCommit   = "before-db-commit"
+	AfterCommit    = "after-db-commit"
+	LostResponse   = "lost-http-response"
+	LostDBResponse = "lost-db-response"
 )
 
 type Options struct {
@@ -64,7 +65,7 @@ type Report struct {
 
 func validCrash(s string) bool {
 	switch s {
-	case NoCrash, BeforeCommit, AfterCommit, LostResponse:
+	case NoCrash, BeforeCommit, AfterCommit, LostResponse, LostDBResponse:
 		return true
 	}
 	return false
@@ -123,7 +124,11 @@ func (r *Report) invalid(reason string) {
 // worker mode is deliberately absent from the verdict.
 func (r *Report) evaluate() {
 	crashed := r.Crash != NoCrash
-	if !validCrash(r.Crash) || r.Offset != 0 || len(r.Attempts) != 1 && !crashed || len(r.Attempts) != 2 && crashed {
+	wantAttempts := 1
+	if crashed {
+		wantAttempts++
+	}
+	if !validCrash(r.Crash) || r.Offset != 0 || len(r.Attempts) != wantAttempts {
 		r.invalid("incomplete delivery history")
 		return
 	}
@@ -160,6 +165,14 @@ func expectedAfterKill(crash string) int {
 	return 1
 }
 
+// Verified checks a saved verdict against the observed history, including the
+// broker offset and the database contents on both sides of the restart.
+func (r Report) Verified() bool {
+	original := r
+	r.evaluate()
+	return r.Status != "invalid" && r.Status == original.Status && r.Failure == original.Failure && r.Effects == original.Effects && r.Committed == original.Committed && r.Redelivered == original.Redelivered && original.Reason == ""
+}
+
 // Run provisions a fresh schema/topic/group and starts only this executable's
 // worker. No captured commands or external process IDs are accepted.
 func Run(ctx context.Context, opts Options) (r Report) {
@@ -185,7 +198,11 @@ func Run(ctx context.Context, opts Options) (r Report) {
 		r.invalid(err.Error())
 		return
 	}
-	if err := ValidateDSN(l.DSN); err != nil {
+	cfg, err := ledgerConfig(l.DSN)
+	if err == nil && opts.Crash == LostDBResponse {
+		err = (&commitReceiptLoss{}).install(cfg)
+	}
+	if err != nil {
 		r.invalid(err.Error())
 		return
 	}
@@ -195,7 +212,6 @@ func Run(ctx context.Context, opts Options) (r Report) {
 	}
 	refund := Refund{ID: r.RunID, Cents: 2500}
 	payload, _ := json.Marshal(refund)
-	var err error
 	if r.Offset, err = b.Seed(ctx, payload); err != nil || r.Offset != 0 {
 		r.invalid("failed to seed a fresh Kafka partition")
 		return

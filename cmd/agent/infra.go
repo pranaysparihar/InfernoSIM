@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -10,11 +11,23 @@ import (
 	"time"
 
 	"infernosim/pkg/crashrecovery"
+	"infernosim/pkg/infralab"
 )
 
 func runInfra(args []string) int {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
-		fmt.Fprintln(os.Stderr, "Usage: infernosim infra recovery --broker 127.0.0.1:9092 --mode safe --crash after-db-commit --report-dir NEW_DIR\nRequires INFERNOSIM_POSTGRES_DSN and disposable local services.")
+		fmt.Fprintln(os.Stderr, `Usage: infernosim infra <command> [flags]
+
+  explore   Run paired recovery, network, Redis and Kubernetes controls
+  recovery  Kill and restart a Kafka worker against disposable local PostgreSQL
+  network   Run isolated HTTP network controls without Docker
+
+Examples:
+  infernosim infra explore --plan
+  infernosim infra explore --lab-root . --report-dir ./infra-results
+  infernosim infra network --report-dir ./network-results
+
+Single recovery runs require INFERNOSIM_POSTGRES_DSN and a loopback --broker.`)
 		if len(args) == 0 {
 			return 2
 		}
@@ -26,6 +39,10 @@ func runInfra(args []string) int {
 			return 2
 		}
 		return 0
+	case "explore":
+		return runInfraExplore(args[1:])
+	case "network":
+		return runNetworkLab(args[1:])
 	case "recovery":
 		return runInfraRecovery(args[1:])
 	default:
@@ -39,7 +56,7 @@ func runInfraRecovery(args []string) int {
 	var opts crashrecovery.Options
 	fs.StringVar(&opts.BrokerAddress, "broker", "", "disposable loopback Kafka-compatible broker (host:port)")
 	fs.StringVar(&opts.Mode, "mode", "safe", "reference worker (safe or unsafe)")
-	fs.StringVar(&opts.Crash, "crash", crashrecovery.AfterCommit, "none, before-db-commit, after-db-commit or lost-http-response")
+	fs.StringVar(&opts.Crash, "crash", crashrecovery.AfterCommit, "none, before-db-commit, after-db-commit, lost-db-response or lost-http-response")
 	fs.DurationVar(&opts.Timeout, "timeout", 90*time.Second, "overall deadline (maximum 5m)")
 	out := fs.String("report-dir", "", "new report directory (required)")
 	if err := fs.Parse(args); err != nil {
@@ -62,4 +79,56 @@ func runInfraRecovery(args []string) int {
 	}
 	fmt.Println(report.Summary())
 	return report.ExitCode()
+}
+
+func runInfraExplore(args []string) int {
+	fs := flag.NewFlagSet("infra explore", flag.ContinueOnError)
+	root := fs.String("lab-root", "", "trusted InfernoSIM source checkout whose lab scripts will run (required for Docker)")
+	planOnly := fs.Bool("plan", false, "print the selected labs and case IDs without running them")
+	out := fs.String("report-dir", "", "new report directory")
+	seed := fs.Int64("seed", 43, "stable lab ordering seed")
+	budget := fs.Int("budget", 4, "maximum number of whole labs, including paired controls (1..4)")
+	labs := fs.String("labs", "recovery,redis,network,kubernetes", "comma-separated labs to include")
+	if err := fs.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() != 0 {
+		fs.Usage()
+		return 2
+	}
+	plan, err := infralab.NewPlan(*labs, *seed, *budget)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	if *planOnly {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		if enc.Encode(infralab.Report{Plan: plan, Status: "planned", Cases: plan.Cases()}) != nil {
+			return 2
+		}
+		return 0
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	report, err := infralab.Run(ctx, plan, *root, *out)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	for _, c := range report.Cases {
+		fmt.Println(c.ID, c.Status, c.Reason)
+	}
+	fmt.Printf("Exploration %s (%d scenario groups, %d deferred labs)\n", report.Status, len(report.Cases), len(report.Plan.Deferred))
+	switch report.Status {
+	case "passed":
+		return 0
+	case "failed":
+		return 1
+	default:
+		return 2
+	}
 }

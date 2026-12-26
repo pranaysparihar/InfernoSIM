@@ -141,3 +141,30 @@ func TestSupervisorKillAndTimeout(t *testing.T) {
 		})
 	}
 }
+
+func TestLostReceiptPreflightAndVerification(t *testing.T) {
+	r := Run(t.Context(), Options{DSN: "postgres://user:pw@127.0.0.1:1/db?sslmode=require", BrokerAddress: "127.0.0.1:9092", Mode: "safe", Crash: LostDBResponse, Timeout: time.Second})
+	if r.ExitCode() != 2 || !strings.Contains(r.Reason, "sslmode=disable") {
+		t.Fatalf("failed preflight: %+v", r)
+	}
+	r = Report{Mode: "unsafe", Crash: LostDBResponse, Attempts: []Attempt{
+		{Number: 1, Boundary: LostDBResponse, Killed: true, Effects: 1, Committed: -1},
+		{Number: 2, Boundary: "acknowledged", Effects: 2, Committed: 1},
+	}}
+	r.evaluate()
+	if !r.Verified() || r.Failure != "duplicate_refund" {
+		t.Fatalf("expected verified duplicate: %+v", r)
+	}
+	r.Attempts[0].Killed = false
+	if r.Verified() {
+		t.Fatal("accepted unexercised historical crash")
+	}
+}
+
+func TestWorkerMissingReceiptEndpoint(t *testing.T) {
+	cfg := workerConfig{Broker: Broker{Group: "infra_case", Topic: "infra_case"}, Refund: Refund{ID: "infra_case", Cents: 2500}, Crash: LostResponse}
+	data, _ := json.Marshal(cfg)
+	if err := WorkerMain(bytes.NewReader(data), &bytes.Buffer{}, ""); err == nil || !strings.Contains(err.Error(), "missing local refund API") {
+		t.Fatalf("unexpected worker preflight: %v", err)
+	}
+}

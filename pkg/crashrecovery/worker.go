@@ -31,6 +31,9 @@ func WorkerMain(input io.Reader, output io.Writer, dsn string) error {
 	if !validCrash(cfg.Crash) || cfg.Broker.Topic != cfg.Refund.ID || cfg.Broker.Group != cfg.Refund.ID || !ledgerSchema.MatchString(cfg.Refund.ID) || cfg.Refund.Cents != 2500 {
 		return errors.New("invalid worker configuration")
 	}
+	if cfg.Endpoint == "" && cfg.Crash == LostResponse {
+		return errors.New("missing local refund API")
+	}
 	if cfg.Endpoint != "" {
 		u, err := url.Parse(cfg.Endpoint)
 		if err != nil || u.Scheme != "http" || u.Hostname() != "127.0.0.1" || u.Port() == "" || u.User != nil || u.Path != "/refund" || (cfg.Crash != LostResponse && cfg.Crash != NoCrash) {
@@ -77,6 +80,12 @@ func WorkerMain(input io.Reader, output io.Writer, dsn string) error {
 			return nil
 		}
 		ledger := Ledger{DSN: dsn, Schema: cfg.Refund.ID}
+		if cfg.Crash == LostDBResponse {
+			if err := ledger.ApplyLostReceipt(ctx, cfg.Refund.ID, cfg.Refund.Cents, cfg.Safe); err != nil {
+				return err
+			}
+			return barrier(LostDBResponse)
+		}
 		err := ledger.Apply(ctx, cfg.Refund.ID, cfg.Refund.Cents, cfg.Safe, func() error { return barrier(BeforeCommit) })
 		if err != nil {
 			return err

@@ -69,7 +69,7 @@ DSN="postgres://postgres:$PASSWORD@$DATABASE/postgres?sslmode=disable"
 INFERNOSIM_TEST_POSTGRES_DSN=$DSN go test -count=1 ./pkg/crashrecovery -run Postgres
 
 for mode in safe unsafe; do
-  for crash in none before-db-commit after-db-commit lost-http-response; do
+  for crash in none before-db-commit after-db-commit lost-db-response lost-http-response; do
     report="$OUT/$mode-$crash"
     code=0
     INFERNOSIM_POSTGRES_DSN=$DSN "$WORK/infernosim" infra recovery \
@@ -82,7 +82,7 @@ import sys
 import xml.etree.ElementTree as ET
 
 path, mode, crash, code = sys.argv[1:]
-duplicate = mode == "unsafe" and crash in ("after-db-commit", "lost-http-response")
+duplicate = mode == "unsafe" and crash in ("after-db-commit", "lost-db-response", "lost-http-response")
 if int(code) != int(duplicate):
     raise SystemExit(f"{mode} {crash} returned unexpected status {code}")
 for artifact in Path(path).iterdir():
@@ -116,4 +116,4 @@ if not suite.findall(".//testcase") or bool(suite.findall(".//failure")) != dupl
 PY
   done
 done
-echo "Crash recovery passed all eight controls. Reports retained in $OUT"
+echo "Crash recovery passed all ten controls. Reports retained in $OUT"

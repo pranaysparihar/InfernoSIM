@@ -99,6 +99,7 @@ func main() {
 	case "heal":
 		os.Exit(runHeal(os.Args[2:]))
 	case "infra":
+		os.Exit(runInfra(os.Args[2:]))
 	case "kafka":
 		os.Exit(runKafka(os.Args[2:]))
 	case "workflow":
