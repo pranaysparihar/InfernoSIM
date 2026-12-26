@@ -74,8 +74,9 @@ for mode in safe unsafe; do
     code=0
     INFERNOSIM_POSTGRES_DSN=$DSN "$WORK/infernosim" infra recovery \
       --broker "$BROKER" --mode "$mode" --crash "$crash" --report-dir "$report" || code=$?
-    python3 - "$report" "$mode" "$crash" "$code" <<'PY'
+    LAB_PASSWORD=$PASSWORD python3 - "$report" "$mode" "$crash" "$code" <<'PY'
 import json
+import os
 from pathlib import Path
 import sys
 import xml.etree.ElementTree as ET
@@ -84,8 +85,12 @@ path, mode, crash, code = sys.argv[1:]
 duplicate = mode == "unsafe" and crash in ("after-db-commit", "lost-http-response")
 if int(code) != int(duplicate):
     raise SystemExit(f"{mode} {crash} returned unexpected status {code}")
+for artifact in Path(path).iterdir():
+    if artifact.is_file() and os.environ["LAB_PASSWORD"].encode() in artifact.read_bytes():
+        raise SystemExit("Temporary database password leaked into recovery artifacts")
 report = json.loads((Path(path) / "recovery.json").read_text())
 expected = {
+    "version": 1, "seed_offset": 0,
     "mode": mode, "crash": crash, "status": "failed" if duplicate else "passed",
     "redelivered": crash != "none", "effects": 2 if duplicate else 1,
     "committed_offset": 1, "failure": "duplicate_refund" if duplicate else "",
@@ -96,6 +101,15 @@ for field, value in expected.items():
     actual = report.get(field, "" if field == "failure" else None)
     if type(actual) is not type(value) or actual != value:
         raise SystemExit(f"{mode} {crash} expected {field}={value!r}, got {actual!r}")
+attempts = []
+if crash != "none":
+    attempts.append({"attempt": 1, "delivery_offset": 0, "boundary": crash, "killed": True,
+                     "durable_effects": 0 if crash == "before-db-commit" else 1,
+                     "committed_offset": -1})
+attempts.append({"attempt": len(attempts) + 1, "delivery_offset": 0, "boundary": "acknowledged",
+                 "killed": False, "durable_effects": expected["effects"], "committed_offset": 1})
+if report.get("attempts") != attempts:
+    raise SystemExit(f"{mode} {crash} unexpected delivery history")
 suite = ET.parse(Path(path) / "infernosim-report.junit.xml")
 if not suite.findall(".//testcase") or bool(suite.findall(".//failure")) != duplicate:
     raise SystemExit(f"{mode} {crash} inconsistent JUnit verdict")
