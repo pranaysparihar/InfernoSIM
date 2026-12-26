@@ -30,7 +30,7 @@ func TestInfraDispatch(t *testing.T) {
 	}
 	out, exit := run("explore", "--plan")
 	var r infralab.Report
-	if exit != 0 || json.Unmarshal([]byte(out), &r) != nil || r.Status != "planned" || len(r.Cases) != 18 {
+	if exit != 0 || json.Unmarshal([]byte(out), &r) != nil || r.Status != "planned" || len(r.Cases) != 19 {
 		t.Fatalf("invalid infra dispatch: exit=%d output=%s", exit, out)
 	}
 	dir := filepath.Join(t.TempDir(), "proof")

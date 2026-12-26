@@ -21,7 +21,7 @@ import (
 )
 
 var catalog = map[string][]string{
-	"recovery":   {crashrecovery.NoCrash, crashrecovery.BeforeCommit, crashrecovery.AfterCommit, crashrecovery.LostDBResponse, crashrecovery.LostResponse},
+	"recovery":   {crashrecovery.NoCrash, crashrecovery.BeforeCommit, crashrecovery.AfterCommit, crashrecovery.LostDBResponse, crashrecovery.LostResponse, crashrecovery.EarlyAck},
 	"redis":      {"lease-expiry", "stale-cache", "eviction", "connection-loss"},
 	"network":    {"latency", "partial-outage", "retry-storm", "circuit-breaker", "response-loss", "bounded-retries"},
 	"kubernetes": {"pod-replacement", "rolling-update", "service-disruption"},
@@ -269,13 +269,17 @@ func checkRecovery(dir, name string, c *Case) (string, string) {
 	for n, mode := range []string{"safe", "unsafe"} {
 		var r crashrecovery.Report
 		data, err := readEvidence(dir, c.Evidence[n])
-		if err != nil || json.Unmarshal(data, &r) != nil || r.Version != 1 || r.Mode != mode || r.Crash != name || r.RunID == "" || r.RunID == firstID || r.Committed != 1 || r.Redelivered != (name != crashrecovery.NoCrash) || !r.Verified() {
+		if err != nil || json.Unmarshal(data, &r) != nil || r.Version != 1 || r.Mode != mode || r.Crash != name || r.RunID == "" || r.RunID == firstID || !r.Verified() {
 			return "invalid", "missing or inconsistent recovery proof"
 		}
 		c.Digests = append(c.Digests, fmt.Sprintf("%x", sha256.Sum256(data)))
 		firstID = r.RunID
 		duplicate := mode == "unsafe" && name != crashrecovery.NoCrash && name != crashrecovery.BeforeCommit
-		if duplicate {
+		if mode == "unsafe" && name == crashrecovery.EarlyAck {
+			if r.Status != "failed" || r.Failure != "missing_refund" || r.Effects != 0 {
+				return "failed", "unsafe control did not expose the missing refund"
+			}
+		} else if duplicate {
 			if r.Status != "failed" || r.Failure != "duplicate_refund" || r.Effects != 2 {
 				return "failed", "unsafe control did not expose the duplicate"
 			}

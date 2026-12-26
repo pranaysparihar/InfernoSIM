@@ -5,12 +5,16 @@ Release target: branch preview only. No stable release or main merge.
 - Run paired refund workers on PostgreSQL and Kafka-compatible Redpanda.
   Verify rollback, commit, lost COMMIT receipt and lost HTTP response
   independently at the destination and consumer-group coordinator.
+- Detect silent refund loss when a worker acknowledges Kafka before writing
+  to PostgreSQL. Each recovery report includes a case ID and event timeline.
+- Check dependencies with `infra doctor`, repeat trials with `--repeat` and
+  rerun a single refund case with `infra reproduce --case`.
 - Check Redis lease expiry, stale cache fills, eviction and disconnects.
 - Exercise six HTTP resilience controls, including synchronized retry bursts.
 - Deploy the simulator to an isolated kind cluster and verify pod replacement,
   rolling updates and Service disruption.
 - Plan and run all four labs with `infernosim infra explore`. The combined
-  check expects 18 scenario groups and rejects incomplete evidence. Recheck
+  check expects 19 scenario groups and rejects incomplete evidence. Recheck
   saved observations and file digests offline with `infernosim infra verify`.
 
 See the [branch guide](docs/INFRASTRUCTURE_4_3.md) for setup, expected

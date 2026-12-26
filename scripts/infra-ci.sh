@@ -24,13 +24,13 @@ out = Path(sys.argv[1])
 proof = json.loads((out / "exploration.json").read_text())
 expected = {"recovery", "redis", "network", "kubernetes"}
 if (proof["status"] != "passed" or set(proof["plan"]["selected"]) != expected
-        or proof["plan"].get("deferred") or len(proof["cases"]) != 18):
-    raise SystemExit("Integration run did not cover all four labs and 18 scenario groups")
+        or proof["plan"].get("deferred") or len(proof["cases"]) != 19):
+    raise SystemExit("Integration run did not cover all four labs and 19 scenario groups")
 for case in proof["cases"]:
     if case["status"] != "passed" or not all((out / path).is_file() for path in case["evidence"]):
         raise SystemExit("Bad scenario evidence for " + case["id"])
 suite = ET.parse(out / "infernosim-report.junit.xml")
-if len(suite.findall(".//testcase")) != 18 or suite.findall(".//failure"):
+if len(suite.findall(".//testcase")) != 19 or suite.findall(".//failure"):
     raise SystemExit("Inconsistent JUnit summary")
-print("All 18 infrastructure scenario groups verified")
+print("All 19 infrastructure scenario groups verified")
 PY

@@ -51,8 +51,15 @@ HTTP retry controls and Kubernetes recovery. Run the complete suite from a
 trusted checkout with Go, Docker, Bash, Python 3, kind and kubectl.
 
 ```bash
+go run ./cmd/agent infra doctor
 bash scripts/infra-ci.sh /tmp/infra-43-full
 ```
+
+To see how an early Kafka acknowledgement can lose a refund, run
+`go run ./cmd/agent infra reproduce --lab-root . --case unsafe-after-offset-commit --report-dir /tmp/infra-43-loss`.
+Expect exit 1 with `missing_refund`. The report shows where the worker died
+and which offset the replacement received. Add `--repeat 3` to collect three
+independent reports.
 
 For a quick network-only check, run
 `go run ./cmd/agent infra network --report-dir /tmp/infra-43-http`.

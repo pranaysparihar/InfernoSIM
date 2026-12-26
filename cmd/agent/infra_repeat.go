@@ -116,7 +116,8 @@ func runInfraReproduce(args []string) int {
 	cmd := exec.CommandContext(ctx, "bash", "scripts/crash-recovery-smoke.sh", out)
 	cmd.Dir = *root
 	cmd.Env = append(cmd.Environ(), "INFERNOSIM_RECOVERY_CASE="+*id)
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	// Print one summary after checking the evidence, keeping script errors visible.
+	cmd.Stderr = os.Stderr
 	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
 	cmd.WaitDelay = 2 * time.Minute
 	if err := cmd.Run(); err != nil || ctx.Err() != nil {

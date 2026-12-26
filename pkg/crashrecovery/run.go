@@ -11,12 +11,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"infernosim/pkg/reporting"
 )
 
 const (
+	EarlyAck       = "after-offset-commit"
 	NoCrash        = "none"
 	BeforeCommit   = "before-db-commit"
 	AfterCommit    = "after-db-commit"
@@ -65,7 +67,7 @@ type Report struct {
 
 func validCrash(s string) bool {
 	switch s {
-	case NoCrash, BeforeCommit, AfterCommit, LostResponse, LostDBResponse:
+	case NoCrash, BeforeCommit, AfterCommit, LostResponse, LostDBResponse, EarlyAck:
 		return true
 	}
 	return false
@@ -82,7 +84,29 @@ func (r Report) ExitCode() int {
 	}
 }
 
+// Timeline presents only observed checkpoints, database effects and offsets.
+func (r Report) Timeline() []string {
+	var events []string
+	for _, a := range r.Attempts {
+		verb := "completed"
+		if a.Killed {
+			verb = "killed"
+		}
+		events = append(events, fmt.Sprintf("Attempt %d received offset %d, %s at %s, refunds %d, group offset %d", a.Number, a.Offset, verb, a.Boundary, a.Effects, a.Committed))
+	}
+	if r.Failure == "missing_refund" && r.Crash == EarlyAck {
+		events = append(events, "The consumer advanced past the refund before PostgreSQL committed. The replacement received only the sentinel.")
+	} else if r.Failure == "duplicate_refund" && len(r.Attempts) == 2 && r.Attempts[0].Effects == 1 && r.Effects == 2 {
+		events = append(events, "The original refund survived the crash. Processing the same delivery again wrote a second refund.")
+	}
+	return events
+}
+
 func (r Report) Summary() string {
+	return strings.Join(append([]string{r.outcome()}, r.Timeline()...), " → ")
+}
+
+func (r Report) outcome() string {
 	msg := fmt.Sprintf("%s/%s %s: %d durable refund(s), redelivered=%t, committed offset=%d", r.Mode, r.Crash, r.Status, r.Effects, r.Redelivered, r.Committed)
 	if r.Reason != "" {
 		return msg + " (" + r.Reason + ")"
@@ -95,7 +119,11 @@ func (r Report) Summary() string {
 
 // Write writes to a newly reserved private directory owned by the caller.
 func (r Report) Write(dir string) error {
-	data, err := json.MarshalIndent(r, "", "  ")
+	data, err := json.MarshalIndent(struct {
+		Report
+		Timeline []string `json:"timeline"`
+		CaseID   string   `json:"case_id"`
+	}{r, r.Timeline(), r.Mode + "-" + r.Crash}, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -130,6 +158,20 @@ func (r *Report) evaluate() {
 	}
 	if !validCrash(r.Crash) || r.Offset != 0 || len(r.Attempts) != wantAttempts {
 		r.invalid("incomplete delivery history")
+		return
+	}
+	if r.Crash == EarlyAck {
+		first, probe := r.Attempts[0], r.Attempts[1]
+		if !first.Killed || first.Number != 1 || first.Boundary != EarlyAck || first.Offset != 0 || first.Committed != 1 || first.Effects < 0 || first.Effects > 1 ||
+			probe.Killed || probe.Number != 2 || probe.Boundary != "sentinel-acknowledged" || probe.Offset != 1 || probe.Committed != 2 || probe.Effects != first.Effects {
+			r.invalid("missing proof that the replacement skipped the acknowledged refund")
+			return
+		}
+		r.Effects, r.Committed, r.Redelivered = probe.Effects, probe.Committed, false
+		r.Status, r.Failure, r.Reason = "passed", "", ""
+		if probe.Effects == 0 {
+			r.Status, r.Failure = "failed", "missing_refund"
+		}
 		return
 	}
 	if crashed {
@@ -252,6 +294,28 @@ func runAttempts(ctx context.Context, r Report, setup workerConfig, l Ledger, ap
 		r.Effects, r.Committed = attempt.Effects, attempt.Committed
 		if api != nil {
 			r.HTTPRequests, r.LostResponses = api.counts()
+		}
+		if setup.Crash == EarlyAck {
+			if !attempt.Killed || attempt.Committed != 1 || attempt.Offset != 0 {
+				r.invalid("refund offset was not committed before the crash")
+				return r
+			}
+			if err := setup.Broker.ProbeNext(ctx); err != nil {
+				r.invalid("replacement did not consume the sentinel at offset 1")
+				return r
+			}
+			effects, err := l.Observe(ctx, setup.Refund.ID, setup.Refund.Cents)
+			if err != nil {
+				r.invalid("post-probe observation failed")
+				return r
+			}
+			committed, err := setup.Broker.Committed(ctx)
+			if err != nil {
+				r.invalid("post-probe group observation failed")
+				return r
+			}
+			r.Attempts = append(r.Attempts, Attempt{Number: 2, Boundary: "sentinel-acknowledged", Offset: 1, Effects: effects, Committed: committed})
+			break
 		}
 		if setup.Crash == NoCrash {
 			break

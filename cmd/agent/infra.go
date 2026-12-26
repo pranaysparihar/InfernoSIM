@@ -18,16 +18,22 @@ func runInfra(args []string) int {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
 		fmt.Fprintln(os.Stderr, `Usage: infernosim infra <command> [flags]
 
+  doctor    Check local prerequisites without starting services
+  reproduce Replay one named refund case with disposable services
   explore   Run paired recovery, network, Redis and Kubernetes controls
   verify    Check a saved exploration against its underlying JSON evidence
   recovery  Kill and restart a Kafka worker against disposable local PostgreSQL
   network   Run isolated HTTP network controls without Docker
 
 Examples:
+  infernosim infra doctor
+  infernosim infra reproduce --case unsafe-after-offset-commit --lab-root . --report-dir ./loss
+  infernosim infra explore --labs network --repeat 3 --report-dir ./stress
   infernosim infra explore --plan
   infernosim infra explore --lab-root . --report-dir ./infra-results
   infernosim infra network --report-dir ./network-results
 
+Use --repeat 1..100 with explore, network, recovery or reproduce.
 Single recovery runs require INFERNOSIM_POSTGRES_DSN and a loopback --broker.`)
 		if len(args) == 0 {
 			return 2
@@ -40,14 +46,18 @@ Single recovery runs require INFERNOSIM_POSTGRES_DSN and a loopback --broker.`)
 			return 2
 		}
 		return 0
+	case "doctor":
+		return runInfraDoctor(args[1:])
+	case "reproduce":
+		return runInfraRepeated(args[1:], runInfraReproduce)
 	case "verify":
 		return runInfraVerify(args[1:])
 	case "explore":
-		return runInfraExplore(args[1:])
+		return runInfraRepeated(args[1:], runInfraExplore)
 	case "network":
-		return runNetworkLab(args[1:])
+		return runInfraRepeated(args[1:], runNetworkLab)
 	case "recovery":
-		return runInfraRecovery(args[1:])
+		return runInfraRepeated(args[1:], runInfraRecovery)
 	default:
 		fmt.Fprintln(os.Stderr, "unknown infra command, see infernosim infra --help")
 		return 2
@@ -59,7 +69,7 @@ func runInfraRecovery(args []string) int {
 	var opts crashrecovery.Options
 	fs.StringVar(&opts.BrokerAddress, "broker", "", "disposable loopback Kafka-compatible broker (host:port)")
 	fs.StringVar(&opts.Mode, "mode", "safe", "reference worker (safe or unsafe)")
-	fs.StringVar(&opts.Crash, "crash", crashrecovery.AfterCommit, "none, before-db-commit, after-db-commit, lost-db-response or lost-http-response")
+	fs.StringVar(&opts.Crash, "crash", crashrecovery.AfterCommit, "none, before-db-commit, after-db-commit, after-offset-commit, lost-db-response or lost-http-response")
 	fs.DurationVar(&opts.Timeout, "timeout", 90*time.Second, "overall deadline (maximum 5m)")
 	out := fs.String("report-dir", "", "new report directory (required)")
 	if err := fs.Parse(args); err != nil {

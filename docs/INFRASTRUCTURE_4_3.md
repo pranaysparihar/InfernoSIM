@@ -13,11 +13,11 @@ v5.0 in one preview. Each stage has a concrete release check.
 
 | Order | Outcome | Dependencies | Acceptance |
 | --- | --- | --- | --- |
-| 1 | Distinguish a rolled-back write from a durable write with a missing acknowledgement | PostgreSQL 17, Kafka-compatible Redpanda, Go child worker | All ten runs produce the expected durable count and final offset. Three unsafe runs show duplicates. |
+| 1 | Distinguish a rolled-back write from a durable write with a missing acknowledgement | PostgreSQL 17, Kafka-compatible Redpanda, Go child worker | All twelve runs produce the expected durable count and final offset. Three unsafe runs show duplicates and one loses the refund. |
 | 2 | Detect unsafe cache and lease recovery | Redis 7.4, Python with SQLite | Each of four faults exposes a duplicate in the unsafe client. The other twelve trials leave one refund. |
 | 3 | Bound retries and recover after HTTP faults | Local Go HTTP services | All six safe controls pass and the paired unsafe controls violate the named checks. |
 | 4 | Preserve simulator behavior across deployment changes | Docker, kind, kubectl, the branch image | Pod replacement, overlapping rollout and a confirmed Service outage and recovery preserve the expected incident proof. |
-| 5 | Rerun the integrated release check from a trusted checkout | Previous stages, Go, Bash, Python 3 | All 18 scenario groups pass with JSON and JUnit evidence. The branch workflow packages a commit-specific Linux preview only after the test jobs pass. |
+| 5 | Rerun the integrated release check from a trusted checkout | Previous stages, Go, Bash, Python 3 | All 19 scenario groups pass with JSON and JUnit evidence. The branch workflow packages a commit-specific Linux preview only after the test jobs pass. |
 
 ## Run from the branch
 
@@ -33,6 +33,17 @@ bash scripts/infra-ci.sh /tmp/infra-43-full
 go build -trimpath -o /tmp/infra-43 ./cmd/agent
 /tmp/infra-43 infra explore --plan
 
+# Check host dependencies without launching the labs.
+/tmp/infra-43 infra doctor --labs recovery,network --json
+
+# Repeat the network lab with independent reports.
+/tmp/infra-43 infra explore --labs network --repeat 3 --report-dir /tmp/infra-43-repeat
+/tmp/infra-43 infra verify --report-dir /tmp/infra-43-repeat/run-001
+
+# Reproduce one unsafe case. Expect exit 1 and missing_refund.
+/tmp/infra-43 infra reproduce --lab-root . --case unsafe-after-offset-commit \
+  --report-dir /tmp/infra-43-loss
+
 # Recheck a completed exploration without starting services.
 /tmp/infra-43 infra verify --report-dir /tmp/infra-43-full
 
@@ -46,6 +57,17 @@ bash scripts/crash-recovery-smoke.sh /tmp/infra-43-recovery
 /tmp/infra-43 infra explore --lab-root . --labs recovery,network,redis \
   --seed 43 --budget 2 --report-dir /tmp/infra-43-subset
 ```
+
+Use the `case_id` from a refund report with `infra reproduce --case`. The
+command starts disposable services, checks exactly one case and exits 0 for
+a pass, 1 for a confirmed violation or 2 for an invalid experiment.
+The `timeline` in `recovery.json` records the delivery, crash, durable count
+and consumer group offset at each step. An offset of -1 means no commit.
+
+`explore`, `network`, `recovery` and `reproduce` accept `--repeat` from 1
+to 100. Values above 1 produce `run-001`, `run-002` and so on. A confirmed
+violation carries exit 1 across the remaining runs. Invalid runs stop the
+sequence. Verify each repeated exploration in its own directory.
 
 Only point `--lab-root` at a checkout you trust. It authorizes execution of
 the selected repository scripts. The explorer uses a seed to order the labs,
@@ -70,9 +92,9 @@ run inspects live database, broker and cluster state.
 2. Start the CLI's worker in a child process with automatic offset commits
    disabled. It checks the exact delivery and blocks at the selected boundary.
 3. The parent kills that child, waits for its exit and reads the durable effects
-   through a fresh read-only transaction. A separate Kafka client requires an
-   uncommitted group offset. Unexpected state stops the run before restart.
-4. A replacement joins the same group and must receive the same payload at
+   through a fresh read-only transaction. A separate Kafka client checks the
+   committed group offset. Unexpected state stops the run before restart.
+4. For crashes before acknowledgement, a replacement must receive the same payload at
    offset zero. It completes processing and commits the next offset, one.
    The parent independently checks the final database and group offset again.
 
@@ -88,6 +110,15 @@ without a kill or restart.
 | `after-db-commit` | 1 | 1 | 2 |
 | `lost-db-response` | 1 | 1 | 2 |
 | `lost-http-response` | 1 | 1 | 2 |
+| `after-offset-commit` | Safe 1, unsafe 0 | 1 | 0 |
+
+For `after-offset-commit`, the safe worker commits the refund before
+acknowledging Kafka. The unsafe worker acknowledges first and dies before
+writing the refund. Both groups must show a committed offset of 1. A fresh
+consumer in the same group must read a marker at offset 1 and advance the
+group to 2. The lab then checks the durable count again. A timeout or an
+unexpected delivery invalidates the experiment. Only a confirmed skip with
+zero refunds proves `missing_refund` in this case.
 
 The lost database receipt case consumes the complete PostgreSQL COMMIT reply
 below pgx on a dedicated plaintext loopback connection. It closes the connection

@@ -69,6 +69,8 @@ func Verify(dir string) (Report, error) {
 
 func recoveryObservation(name string) string {
 	switch name {
+	case crashrecovery.EarlyAck:
+		return "Both consumers advanced to the sentinel. The safe worker committed one refund before acknowledgement and the unsafe worker lost the refund."
 	case crashrecovery.NoCrash:
 		return "Both workers recorded one refund and advanced the group offset to 1."
 	case crashrecovery.BeforeCommit:

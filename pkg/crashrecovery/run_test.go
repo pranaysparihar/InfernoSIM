@@ -168,3 +168,52 @@ func TestWorkerMissingReceiptEndpoint(t *testing.T) {
 		t.Fatalf("unexpected worker preflight: %v", err)
 	}
 }
+
+func TestEarlyAcknowledgementRequiresSentinel(t *testing.T) {
+	for _, tc := range []struct {
+		mode    string
+		effects int
+		exit    int
+	}{{"unsafe", 0, 1}, {"safe", 1, 0}} {
+		r := Report{Mode: tc.mode, Crash: EarlyAck, Attempts: []Attempt{
+			{Number: 1, Boundary: EarlyAck, Killed: true, Effects: tc.effects, Committed: 1},
+			{Number: 2, Offset: 1, Boundary: "sentinel-acknowledged", Effects: tc.effects, Committed: 2},
+		}}
+		r.evaluate()
+		if !r.Verified() || r.ExitCode() != tc.exit || r.Redelivered || r.Committed != 2 || (tc.exit == 1 && r.Failure != "missing_refund") {
+			t.Fatalf("wrong verdict: %+v", r)
+		}
+		dir := t.TempDir()
+		if err := r.Write(dir); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, "recovery.json"))
+		var saved struct {
+			ID     string   `json:"case_id"`
+			Events []string `json:"timeline"`
+		}
+		if err != nil || json.Unmarshal(data, &saved) != nil || saved.ID != tc.mode+"-"+EarlyAck || len(saved.Events) != 2+tc.exit ||
+			!strings.Contains(saved.Events[0], "killed at after-offset-commit") || !strings.Contains(saved.Events[1], "received offset 1") {
+			t.Fatalf("wrong event sequence: %+v", saved)
+		}
+		for _, mutate := range []func([]Attempt){
+			func(a []Attempt) { a[0].Committed = -1 },
+			func(a []Attempt) { a[1].Offset = 0 },
+			func(a []Attempt) { a[1].Effects++ },
+			func(a []Attempt) { a[1].Committed = 1 },
+			func(a []Attempt) { a[1].Boundary = "acknowledged" },
+		} {
+			bad := r
+			bad.Attempts = append([]Attempt(nil), r.Attempts...)
+			mutate(bad.Attempts)
+			if bad.Verified() {
+				t.Fatalf("accepted inconsistent proof: %+v", bad)
+			}
+		}
+		r.Attempts = r.Attempts[:1]
+		r.evaluate()
+		if r.ExitCode() != 2 {
+			t.Fatal("idle consumer cannot prove loss")
+		}
+	}
+}
