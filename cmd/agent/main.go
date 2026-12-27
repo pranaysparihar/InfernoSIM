@@ -2033,7 +2033,7 @@ func runTestgen(args []string) int {
 	fs.SetOutput(os.Stderr)
 	framework := fs.String("framework", testgen.FrameworkGoTestcontainers, "Harness: go-testcontainers, docker-compose, or github-actions")
 	out := fs.String("out", "./infernosim-integration", "Output directory")
-	image := fs.String("image", "", "InfernoSIM container image")
+	image := fs.String("image", testgen.DefaultImage(version), "InfernoSIM container image")
 	packageName := fs.String("package", "integration", "Go package for generated Testcontainers harness")
 	profile := fs.String("profile", testgen.ProfileReplay, "Generation profile: replay or agent")
 	force := fs.Bool("force", false, "Overwrite generated harness files")

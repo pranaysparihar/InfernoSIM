@@ -12,6 +12,16 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+func TestDefaultImage(t *testing.T) {
+	for version, tag := range map[string]string{
+		"4.3.0": "4.3.0", "dev": "4.2.1", "4.3.0-preview": "4.2.1", "": "4.2.1",
+	} {
+		if image := DefaultImage(version); image != "ghcr.io/pranaysparihar/infernosim:"+tag {
+			t.Errorf("DefaultImage(%q) = %q, want tag %s", version, image, tag)
+		}
+	}
+}
+
 func TestGenerateAllFrameworks(t *testing.T) {
 	incident := t.TempDir()
 	if err := os.WriteFile(filepath.Join(incident, "inbound.log"), nil, 0o600); err != nil {

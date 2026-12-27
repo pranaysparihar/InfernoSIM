@@ -1,40 +1,41 @@
-# Infrastructure recovery • v4.3.0 branch preview
+# Infrastructure recovery in InfernoSIM v4.3.0
 
 A refund consumer can finish a write and die before it tells Kafka that the
 message has been processed. When a new consumer receives that message, how
-many refunds remain? This preview checks the database and consumer group
+many refunds remain? InfernoSIM checks the database and consumer group
 independently. It includes runnable reference applications and a bounded
 explorer across four local labs.
 
-## Release plan and acceptance
+## What a passing run demonstrates
 
-The v4.3 branch combines the infrastructure work proposed for v4.3 through
-v5.0 in one preview. Each stage has a concrete release check.
+The suite checks six recovery scenarios, four Redis scenarios, six HTTP
+scenarios and three Kubernetes scenarios. The unsafe controls must produce
+their expected failures for the complete suite to pass.
 
 | Order | Outcome | Dependencies | Acceptance |
 | --- | --- | --- | --- |
 | 1 | Distinguish a rolled-back write from a durable write with a missing acknowledgement | PostgreSQL 17, Kafka-compatible Redpanda, Go child worker | All twelve runs produce the expected durable count and final offset. Three unsafe runs show duplicates and one loses the refund. |
 | 2 | Detect unsafe cache and lease recovery | Redis 7.4, Python with SQLite | Each of four faults exposes a duplicate in the unsafe client. The other twelve trials leave one refund. |
 | 3 | Bound retries and recover after HTTP faults | Local Go HTTP services | All six safe controls pass and the paired unsafe controls violate the named checks. |
-| 4 | Preserve simulator behavior across deployment changes | Docker, kind, kubectl, the branch image | Pod replacement, overlapping rollout and a confirmed Service outage and recovery preserve the expected incident proof. |
-| 5 | Rerun the integrated release check from a trusted checkout | Previous stages, Go, Bash, Python 3 | All 19 scenario groups pass with JSON and JUnit evidence. The branch workflow packages a commit-specific Linux preview only after the test jobs pass. |
+| 4 | Preserve simulator behavior across deployment changes | Docker, kind, kubectl, a local InfernoSIM image | Pod replacement, overlapping rollout and a confirmed Service outage and recovery preserve the expected incident proof. |
+| 5 | Rerun the complete check from a trusted checkout | Previous stages, Go, Bash, Python 3 | All 19 scenario groups pass, the root JUnit report agrees and offline verification accepts the saved JSON evidence. |
 
-## Run from the branch
+## Run from source
 
-Use a new output path on each run. Go 1.26.12 or a later patched release,
-Bash, Python 3, Docker, kind and kubectl are needed for the whole suite.
-Run on Linux or macOS. The default test downloads container images on first use.
+Run from the root of a trusted v4.3.0 checkout on Linux or macOS. The whole
+suite needs Go 1.26.12 or newer, Bash, Python 3 with SQLite, a running Linux
+Docker daemon, kind and kubectl. The first run may download container images.
+Use a new output path on each run. The network lab and offline verification
+work with the CLI alone.
 
 ```bash
-# The complete CI check. The script builds the CLI.
-bash scripts/infra-ci.sh /tmp/infra-43-full
-
-# Preview the order without starting a container or making a request.
+# Check host dependencies and list the cases without starting services.
 go build -trimpath -o /tmp/infra-43 ./cmd/agent
+/tmp/infra-43 infra doctor --json
 /tmp/infra-43 infra explore --plan
 
-# Check host dependencies without launching the labs.
-/tmp/infra-43 infra doctor --labs recovery,network --json
+# The complete CI check builds its own CLI and verifies its results.
+bash scripts/infra-ci.sh /tmp/infra-43-full
 
 # Repeat the network lab with independent reports.
 /tmp/infra-43 infra explore --labs network --repeat 3 --report-dir /tmp/infra-43-repeat
@@ -99,9 +100,10 @@ run inspects live database, broker and cluster state.
    The parent independently checks the final database and group offset again.
 
 The safe worker claims the business ID and writes the effect within one
-transaction. The unsafe control writes an effect for every delivery. Mode
-does not enter the single-run verdict. A baseline processes the message once
-without a kill or restart.
+transaction. The unsafe worker skips deduplication and, in the early
+acknowledgement case, advances the Kafka offset before writing the refund.
+The single-run verdict comes from the observed effects and offsets. A
+baseline processes the message once without a kill or restart.
 
 | Boundary | Durable effects after the kill | Safe final | Unsafe final |
 | --- | ---: | ---: | ---: |
@@ -160,16 +162,15 @@ diagnostic evidence.
   the same image and samples availability. It never deploys to an existing
   cluster.
 
-The preview exercises synthetic reference workers and controlled schedules.
-It has no generic workload attachment, disk failure simulation, replicated
-broker failover or exhaustive interleaving coverage. A lab result makes no
+The labs exercise synthetic reference workers and controlled schedules.
+They do not cover arbitrary workloads, disk failures, replicated broker
+failover or every possible interleaving. A lab result makes no
 claim about a production provider's exactly-once guarantees.
 
-## Branch deployment
+## CI and cleanup
 
-Pushes to `codex/v4.3-crash-recovery` run CI. The infrastructure job deploys
-the branch image into a disposable cluster, verifies it and tears it down.
-A successful branch run retains an Actions preview archive and checksum for
-14 days. No main merge, release tag, Homebrew update, public container tag
-or persistent cluster is part of this workflow. To roll back locally, run the
-previous binary or image. Each lab creates independent state.
+The infrastructure CI job builds a local image for the commit under test,
+deploys it to a disposable kind cluster and removes the cluster on exit.
+The PostgreSQL, Redpanda and Redis scripts remove their temporary containers.
+Keep the report directory to inspect or recheck the run. For the separate
+process that publishes versioned builds, see [Releasing](RELEASING.md).

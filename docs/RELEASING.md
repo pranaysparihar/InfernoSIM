@@ -1,7 +1,12 @@
 # Release process
 
 InfernoSIM releases are produced from annotated `v*` tags by
-`.github/workflows/release.yml`.
+`.github/workflows/release.yml`. The tag workflow runs the same
+[read-only infrastructure job](../.github/workflows/infrastructure.yml)
+as pull requests and branch CI. It checks that the first heading of
+`RELEASE_NOTES.md` matches the tag, builds an image stamped with the version
+and commit, and verifies all 19 groups. Only a successful job allows the
+publishing job to start. The evidence stays in Actions for seven days.
 
 ## Maintainer checklist
 
@@ -27,7 +32,14 @@ InfernoSIM releases are produced from annotated `v*` tags by
    `govulncheck`; a previously passing scan is not evidence for a new release.
    Do not equate cross-compilation with native
    execution on every release platform.
-2. Update `RELEASE_NOTES.md` and `docs/UPGRADING.md`.
+   For v4.3 run `bash scripts/infra-ci.sh /tmp/infra-43-release` with a fresh
+   output path in a trusted checkout. Follow the [infrastructure guide](INFRASTRUCTURE_4_3.md)
+   for prerequisites and expected unsafe controls. Keep evidence outside
+   GoReleaser's output directory.
+2. Update `RELEASE_NOTES.md` and `docs/UPGRADING.md`. Start the notes with
+   `# InfernoSIM vMAJOR.MINOR.PATCH` matching the proposed tag. The release
+   workflow uses the first section up to the first `---` separator and
+   removes the `Release target:` line.
 3. Run `goreleaser check` and a local snapshot with
    `goreleaser release --snapshot --clean`.
 4. Create and push an annotated version tag.

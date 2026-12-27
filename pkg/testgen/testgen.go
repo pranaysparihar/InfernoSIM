@@ -48,6 +48,15 @@ type templateData struct {
 	AgentCases             []agentreliability.Case
 }
 
+// DefaultImage uses the matching container for stable releases. Development
+// and preview builds use a published image until their own tag is available.
+func DefaultImage(version string) string {
+	if !regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`).MatchString(version) {
+		version = "4.2.1"
+	}
+	return "ghcr.io/pranaysparihar/infernosim:" + version
+}
+
 func Generate(opts Options) (Result, error) {
 	if _, err := replaydriver.OpenBundle(opts.IncidentDir); err != nil {
 		return Result{}, err
@@ -73,7 +82,7 @@ func Generate(opts Options) (Result, error) {
 		agentCases = prepared.Cases
 	}
 	if opts.Image == "" {
-		opts.Image = "ghcr.io/pranaysparihar/infernosim:4.2.1"
+		opts.Image = DefaultImage("")
 	}
 	if strings.ContainsAny(opts.Image, "\r\n") || strings.TrimSpace(opts.Image) == "" {
 		return Result{}, fmt.Errorf("image must be a non-empty single-line reference")

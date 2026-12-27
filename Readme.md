@@ -43,27 +43,36 @@ minimization. The runnable [v4.1 discovery guide](docs/DISCOVERY_4_1.md) shows a
 outbox bug that passes the simulated payment ledger but fails an independent
 state check. Run `bash scripts/discovery-smoke.sh` to reproduce the full flow.
 
-## Infrastructure recovery preview
+## Infrastructure recovery in v4.3.0
 
-The [v4.3 branch guide](docs/INFRASTRUCTURE_4_3.md) covers PostgreSQL and
-Kafka worker crashes, lost database and HTTP receipts, Redis coordination,
-HTTP retry controls and Kubernetes recovery. Run the complete suite from a
-trusted checkout with Go, Docker, Bash, Python 3, kind and kubectl.
+The [infrastructure guide](docs/INFRASTRUCTURE_4_3.md) shows how a worker
+crash can duplicate or lose a refund. The lab checks PostgreSQL rows and
+Kafka group offsets independently. The complete suite also tests Redis
+coordination, HTTP retries and Kubernetes recovery across 19 scenario groups.
+
+Run the suite from a trusted v4.3.0 source checkout on Linux or macOS with
+Go, Docker, Bash, Python 3 with SQLite, kind and kubectl. Use a new output
+directory for each run.
 
 ```bash
-go run ./cmd/agent infra doctor
+go build -trimpath -o /tmp/infra-43 ./cmd/agent
+/tmp/infra-43 infra doctor
 bash scripts/infra-ci.sh /tmp/infra-43-full
 ```
 
-To see how an early Kafka acknowledgement can lose a refund, run
-`go run ./cmd/agent infra reproduce --lab-root . --case unsafe-after-offset-commit --report-dir /tmp/infra-43-loss`.
-Expect exit 1 with `missing_refund`. The report shows where the worker died
-and which offset the replacement received. Add `--repeat 3` to collect three
-independent reports.
+To reproduce a lost refund, run the deliberately unsafe worker.
 
-For a quick network-only check, run
-`go run ./cmd/agent infra network --report-dir /tmp/infra-43-http`.
-Use a new report path each time.
+```bash
+/tmp/infra-43 infra reproduce --lab-root . --case unsafe-after-offset-commit \
+  --report-dir /tmp/infra-43-loss
+```
+
+Expect exit 1 with `missing_refund`. The report shows where the worker died
+and which offset the replacement received. Add `--repeat 3` with a fresh
+path to collect three independent reports.
+
+With just the v4.3.0 CLI, run the network controls using
+`infernosim infra network --report-dir ./network-results`.
 
 ## Feature guide
 

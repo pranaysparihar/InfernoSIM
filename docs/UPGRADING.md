@@ -1,8 +1,31 @@
 # Current source build toolchain
 
-Source builds now require Go 1.26.12 or newer; fuzz CI uses Go 1.27.5.
+Source builds now require Go 1.26.12 or newer. Fuzz CI uses Go 1.27.5.
 These patched toolchains address [GO-2026-6809](https://pkg.go.dev/vuln/GO-2026-6809).
 This source update does not rebuild or replace previously published binaries.
+
+# Upgrading to v4.3.0
+
+The `infra` commands are opt-in. Existing incident directories, replay
+configuration and agent reproductions require no migration. The stable
+v4.3.0 CLI generates harnesses pinned to the `4.3.0` image by default.
+Use `testgen --image` to select another image. Development and preview
+builds keep the published `4.2.1` fallback.
+
+Run `infernosim infra doctor` to check local prerequisites. The network
+controls and offline verification of a saved exploration run with the CLI
+alone. For the full suite, use a trusted matching source checkout on Linux
+or macOS with Go, Bash, Python 3 with SQLite, Docker, kind and kubectl.
+The Docker labs execute scripts from the checkout you specify with
+`--lab-root`. The platform binary alone does not include those scripts.
+
+Use a new directory for each run. The combined check expects the deliberately
+unsafe workers to expose duplicate or missing refunds. In CI, read the root
+JUnit report for the overall result. Keep the JSON files together for
+`infernosim infra verify`. See the [infrastructure guide](INFRASTRUCTURE_4_3.md)
+for individual exit codes, examples and scope.
+
+---
 
 # Upgrading to v4.2.1
 

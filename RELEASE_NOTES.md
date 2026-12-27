@@ -1,6 +1,12 @@
-# InfernoSIM v4.3.0 branch preview
+# InfernoSIM v4.3.0
 
-Release target: branch preview only. No stable release or main merge.
+Release target: v4.3.0. See [GitHub Releases](https://github.com/pranaysparihar/InfernoSIM/releases/tag/v4.3.0) for publication status.
+
+## Infrastructure recovery
+
+What happens if a worker commits a refund but dies before
+acknowledging the message? InfernoSIM v4.3.0 checks the durable refund count
+and Kafka consumer offset after a crash and again after recovery.
 
 - Run paired refund workers on PostgreSQL and Kafka-compatible Redpanda.
   Verify rollback, commit, lost COMMIT receipt and lost HTTP response
@@ -17,8 +23,15 @@ Release target: branch preview only. No stable release or main merge.
   check expects 19 scenario groups and rejects incomplete evidence. Recheck
   saved observations and file digests offline with `infernosim infra verify`.
 
-See the [branch guide](docs/INFRASTRUCTURE_4_3.md) for setup, expected
-unsafe controls and limitations. These are bounded reference workflows.
+Run `infernosim infra network --report-dir ./network-results` with the CLI
+alone. The full suite uses scripts and fixtures from a trusted matching
+source checkout. The labs exercise synthetic reference applications and
+cannot establish exactly-once guarantees for production systems.
+
+See the [infrastructure guide](https://github.com/pranaysparihar/InfernoSIM/blob/v4.3.0/docs/INFRASTRUCTURE_4_3.md),
+[Redis controls](https://github.com/pranaysparihar/InfernoSIM/blob/v4.3.0/examples/redislab/README.md),
+[Kubernetes lab](https://github.com/pranaysparihar/InfernoSIM/blob/v4.3.0/examples/kubernetes/README.md)
+and [upgrade instructions](https://github.com/pranaysparihar/InfernoSIM/blob/v4.3.0/docs/UPGRADING.md).
 
 ---
 
